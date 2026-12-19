@@ -1,179 +1,332 @@
+"""Ventana principal del simulador (Tkinter).
+
+Izquierda: panel de control (procesos, algoritmo, parámetros y botones).
+Derecha: pestañas «Simulación» (un algoritmo) y «Comparación» (los cuatro).
+
+La ventana solo arma la entrada y muestra resultados: la planificación la hacen
+los Scheduler de Core/algorithms y las métricas Core/metrics.py.
+"""
 from __future__ import annotations
+
 import tkinter as tk
+from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import Dict, List, Tuple
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-from Core.metrics import SystemMetrics, calculate_metrics, recommend_best_algorithm
+from tkinter import font as tkfont
+from typing import Dict, List, Optional, Tuple
+
+from Core.metrics import calculate_metrics
 from Core.process import Process
-from Core.scheduler import SimulationResult
-from UI.results_display import format_gantt_text, plot_comparison_figure, plot_gantt_figure
-from Utils.file_handler import load_processes_from_json, save_processes_to_json
-from Utils.process_generator import build_scheduler_suite, parse_process_fields
+from UI.results_display import ComparisonPanel, SimulationPanel
+from Utils.file_handler import load_processes, save_processes
+from Utils.process_generator import (ALGORITHMS, PRIORITY, ROUND_ROBIN, build_scheduler_suite,
+                                     create_scheduler)
+
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+TEST_SETS = {
+    "Conjunto 1": DATA_DIR / "conjunto_1.json",
+    "Conjunto 2": DATA_DIR / "conjunto_2.json",
+    "Conjunto 3": DATA_DIR / "conjunto_3.json",
+}
+QUANTUM_MAX = 100
+FIELDS = ("ID", "Llegada", "Ráfaga", "Prioridad")
 
 
 class SchedulerApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title("Simulador de Planificación de CPU - UCAB")
-        self.geometry("1120x760")
+        self.geometry("1280x800")
+        self.minsize(1100, 700)
+        self._styles()
+
         self.processes: List[Process] = []
-        self.results_by_algo: Dict[str, Tuple[SimulationResult, SystemMetrics]] = {}
-        self._build_ui()
-        self._load_default_suite("data/conjunto_1.json")
-
-    def _build_ui(self) -> None:
-        top = ttk.LabelFrame(self, text="Panel de Control", padding=8)
-        top.pack(fill="x", padx=10, pady=6)
-        ttk.Label(top, text="PID:").grid(row=0, column=0, padx=2)
-        self.ent_pid = ttk.Entry(top, width=6); self.ent_pid.grid(row=0, column=1, padx=2)
-        ttk.Label(top, text="Llegada:").grid(row=0, column=2, padx=2)
-        self.ent_arr = ttk.Entry(top, width=6); self.ent_arr.grid(row=0, column=3, padx=2)
-        ttk.Label(top, text="Ráfaga:").grid(row=0, column=4, padx=2)
-        self.ent_burst = ttk.Entry(top, width=6); self.ent_burst.grid(row=0, column=5, padx=2)
-        ttk.Label(top, text="Prioridad:").grid(row=0, column=6, padx=2)
-        self.ent_prio = ttk.Entry(top, width=6); self.ent_prio.insert(0, "1"); self.ent_prio.grid(row=0, column=7, padx=2)
-        ttk.Button(top, text="Agregar/Actualizar", command=self._add_or_update_process).grid(row=0, column=8, padx=4)
-        ttk.Button(top, text="Eliminar", command=self._delete_selected).grid(row=0, column=9, padx=2)
-        ttk.Label(top, text="Quantum RR:").grid(row=1, column=0, columnspan=2, sticky="e", pady=6)
-        self.ent_quantum = ttk.Entry(top, width=6); self.ent_quantum.insert(0, "2"); self.ent_quantum.grid(row=1, column=2, padx=2)
+        self.var_algorithm = tk.StringVar(value=ALGORITHMS[0])
+        self.var_quantum = tk.StringVar(value="2")
         self.var_preemptive = tk.BooleanVar(value=False)
-        ttk.Checkbutton(top, text="Prioridades apropiativo", variable=self.var_preemptive).grid(row=1, column=3, columnspan=3, sticky="w")
-        ttk.Button(top, text="Cargar JSON", command=self._load_file_dialog).grid(row=1, column=6, padx=2)
-        ttk.Button(top, text="Guardar JSON", command=self._save_file_dialog).grid(row=1, column=7, padx=2)
-        ttk.Button(top, text="Ejecutar Simulación", command=self._run_simulation).grid(row=1, column=8, columnspan=2, padx=4)
+        self.fields: Dict[str, tk.StringVar] = {f: tk.StringVar() for f in FIELDS}
 
-        mid = ttk.PanedWindow(self, orient="horizontal")
-        mid.pack(fill="both", expand=True, padx=10, pady=4)
-        left = ttk.LabelFrame(mid, text="Procesos", padding=6)
-        self.tree_procs = ttk.Treeview(left, columns=("pid", "arr", "burst", "prio"), show="headings", height=8)
-        for col, text in [("pid", "PID"), ("arr", "Llegada"), ("burst", "Ráfaga"), ("prio", "Prioridad")]:
-            self.tree_procs.heading(col, text=text); self.tree_procs.column(col, width=70, anchor="center")
-        self.tree_procs.pack(fill="both", expand=True)
-        self.tree_procs.bind("<<TreeviewSelect>>", self._on_select_process)
-        mid.add(left, weight=1)
+        self.status = ttk.Label(self, text="Listo.", style="Status.TLabel", anchor="w",
+                                padding=(10, 4))
+        self.status.pack(side="bottom", fill="x")
 
-        right = ttk.LabelFrame(mid, text="Comparativa por Algoritmo", padding=6)
-        self.tree_comp = ttk.Treeview(right, columns=("algo", "wait", "turn", "resp", "cpu"), show="headings", height=8)
-        for col, text in [("algo", "Algoritmo"), ("wait", "Esp. Prom."), ("turn", "Ret. Prom."), ("resp", "Resp. Prom."), ("cpu", "CPU %")]:
-            self.tree_comp.heading(col, text=text); self.tree_comp.column(col, width=110, anchor="center")
-        self.tree_comp.pack(fill="both", expand=True)
-        self.tree_comp.bind("<<TreeviewSelect>>", self._on_select_algorithm)
-        mid.add(right, weight=2)
+        body = ttk.Frame(self, padding=10)
+        body.pack(fill="both", expand=True)
+        left = ttk.Frame(body, width=400)
+        left.pack(side="left", fill="y", padx=(0, 10))
+        left.pack_propagate(False)
+        self._process_panel(left)
+        self._algorithm_panel(left)
+        self._action_buttons(left)
 
-        self.lbl_conclusion = ttk.Label(self, text="", font=("TkDefaultFont", 10, "bold"))
-        self.lbl_conclusion.pack(fill="x", padx=12, pady=2)
-        self.lbl_gantt_text = ttk.Label(self, text="", font=("TkFixedFont", 9))
-        self.lbl_gantt_text.pack(fill="x", padx=12, pady=2)
+        self.tabs = ttk.Notebook(body)
+        self.tabs.pack(side="left", fill="both", expand=True)
+        self.simulation_panel = SimulationPanel(self.tabs)
+        self.comparison_panel = ComparisonPanel(self.tabs)
+        self.tabs.add(self.simulation_panel, text="  Simulación  ")
+        self.tabs.add(self.comparison_panel, text="  Comparación  ")
 
-        self.notebook = ttk.Notebook(self)
-        self.notebook.pack(fill="both", expand=True, padx=10, pady=6)
-        self.tab_gantt = ttk.Frame(self.notebook)
-        self.tab_comp = ttk.Frame(self.notebook)
-        self.notebook.add(self.tab_gantt, text="Diagrama de Gantt")
-        self.notebook.add(self.tab_comp, text="Gráficos Comparativos")
+        self._on_algorithm_change()
+        self.load_test_set("Conjunto 1")
 
-    def _load_default_suite(self, path: str) -> None:
-        try:
-            self.processes = load_processes_from_json(path)
-            self._refresh_proc_tree()
-            self._run_simulation()
-        except Exception:
-            pass
+    # ------------------------------------------------------------------ estilos
+    def _styles(self) -> None:
+        family = tkfont.nametofont("TkDefaultFont").actual("family")
+        s = ttk.Style(self)
+        s.theme_use("clam")
+        s.configure("Title.TLabel", font=(family, 13, "bold"))
+        s.configure("Section.TLabel", font=(family, 10, "bold"))
+        s.configure("Card.TFrame", background="#EEF3F8")
+        s.configure("CardName.TLabel", background="#EEF3F8", foreground="#555", font=(family, 9))
+        s.configure("CardValue.TLabel", background="#EEF3F8", font=(family, 15, "bold"))
+        s.configure("Conclusion.TLabel", font=(family, 10), background="#E3F2E1", padding=8)
+        s.configure("Status.TLabel", background="#EEF3F8", foreground="#333")
+        s.configure("Hint.TLabel", foreground="#666", font=(family, 8))
+        s.configure("Run.TButton", font=(family, 10, "bold"), padding=8)
+        s.configure("Treeview", rowheight=22)
 
-    def _refresh_proc_tree(self) -> None:
-        self.tree_procs.delete(*self.tree_procs.get_children())
+    # ---------------------------------------------------------- panel procesos
+    def _process_panel(self, parent: ttk.Frame) -> None:
+        box = ttk.LabelFrame(parent, text="Procesos", padding=8)
+        box.pack(fill="both", expand=True)
+
+        holder = ttk.Frame(box)
+        holder.pack(fill="both", expand=True)
+        self.table = ttk.Treeview(holder, columns=FIELDS, show="headings", height=8,
+                                  selectmode="browse")
+        for c in FIELDS:
+            self.table.heading(c, text=c)
+            self.table.column(c, width=80, anchor="center")
+        scroll = ttk.Scrollbar(holder, orient="vertical", command=self.table.yview)
+        self.table.configure(yscrollcommand=scroll.set)
+        self.table.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        self.table.bind("<<TreeviewSelect>>", self._on_select)
+
+        form = ttk.Frame(box)
+        form.pack(fill="x", pady=(8, 4))
+        for i, name in enumerate(FIELDS):
+            ttk.Label(form, text=name).grid(row=0, column=i, sticky="w", padx=2)
+            ttk.Entry(form, textvariable=self.fields[name], width=8).grid(
+                row=1, column=i, sticky="ew", padx=2)
+            form.columnconfigure(i, weight=1)
+        ttk.Label(box, text="Prioridad: un número menor significa mayor prioridad.",
+                  style="Hint.TLabel").pack(anchor="w")
+
+        buttons = ttk.Frame(box)
+        buttons.pack(fill="x", pady=(6, 0))
+        for i, (text, action) in enumerate([("Agregar", self.add_process),
+                                            ("Actualizar", self.update_process),
+                                            ("Eliminar", self.delete_process),
+                                            ("Vaciar", self.clear_processes)]):
+            ttk.Button(buttons, text=text, command=action).grid(row=0, column=i, sticky="ew", padx=2)
+            buttons.columnconfigure(i, weight=1)
+
+        files = ttk.Frame(box)
+        files.pack(fill="x", pady=(6, 0))
+        ttk.Button(files, text="Cargar archivo…", command=self.load_file).grid(
+            row=0, column=0, sticky="ew", padx=2)
+        ttk.Button(files, text="Guardar…", command=self.save_file).grid(
+            row=0, column=1, sticky="ew", padx=2)
+        self.var_test_set = tk.StringVar(value="Conjunto 1")
+        ttk.Combobox(files, textvariable=self.var_test_set, values=list(TEST_SETS),
+                     state="readonly", width=11).grid(row=0, column=2, sticky="ew", padx=2)
+        ttk.Button(files, text="Usar", width=6,
+                   command=lambda: self.load_test_set(self.var_test_set.get())).grid(
+            row=0, column=3, sticky="ew", padx=2)
+        for i in range(3):
+            files.columnconfigure(i, weight=1)
+
+    # --------------------------------------------------------- panel algoritmo
+    def _algorithm_panel(self, parent: ttk.Frame) -> None:
+        box = ttk.LabelFrame(parent, text="Algoritmo y parámetros", padding=8)
+        box.pack(fill="x", pady=(10, 0))
+        ttk.Label(box, text="Algoritmo").grid(row=0, column=0, sticky="w")
+        combo = ttk.Combobox(box, textvariable=self.var_algorithm, values=ALGORITHMS,
+                             state="readonly", width=18)
+        combo.grid(row=0, column=1, sticky="ew", padx=(8, 0))
+        combo.bind("<<ComboboxSelected>>", lambda _e: self._on_algorithm_change())
+
+        ttk.Label(box, text="Quantum").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.spin_quantum = ttk.Spinbox(box, from_=1, to=QUANTUM_MAX,
+                                        textvariable=self.var_quantum, width=8)
+        self.spin_quantum.grid(row=1, column=1, sticky="w", padx=(8, 0), pady=(6, 0))
+
+        self.check_preemptive = ttk.Checkbutton(box, text="Prioridades con desalojo",
+                                                variable=self.var_preemptive)
+        self.check_preemptive.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Label(box, text="«Comparar» usa este quantum y esta opción de desalojo.",
+                  style="Hint.TLabel").grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        box.columnconfigure(1, weight=1)
+
+    def _action_buttons(self, parent: ttk.Frame) -> None:
+        box = ttk.Frame(parent)
+        box.pack(fill="x", pady=(10, 0))
+        ttk.Button(box, text="▶  Ejecutar simulación", style="Run.TButton",
+                   command=self.run_selected).pack(fill="x")
+        ttk.Button(box, text="Comparar los 4 algoritmos",
+                   command=self.compare_all).pack(fill="x", pady=(6, 0))
+
+    def _on_algorithm_change(self) -> None:
+        algorithm = self.var_algorithm.get()
+        self.spin_quantum.configure(state="normal" if algorithm == ROUND_ROBIN else "disabled")
+        self.check_preemptive.configure(state="normal" if algorithm == PRIORITY else "disabled")
+
+    # ----------------------------------------------------- edición de procesos
+    def _refresh_table(self) -> None:
+        self.table.delete(*self.table.get_children())
         for p in self.processes:
-            self.tree_procs.insert("", "end", values=(p.pid, p.arrival_time, p.burst_time, p.priority))
+            self.table.insert("", "end", iid=p.pid,
+                              values=(p.pid, p.arrival_time, p.burst_time, p.priority))
 
-    def _on_select_process(self, _event) -> None:
-        sel = self.tree_procs.selection()
-        if not sel:
+    def _on_select(self, _event=None) -> None:
+        selection = self.table.selection()
+        if not selection:
             return
-        pid, arr, burst, prio = self.tree_procs.item(sel[0], "values")
-        for ent, val in [(self.ent_pid, pid), (self.ent_arr, arr), (self.ent_burst, burst), (self.ent_prio, prio)]:
-            ent.delete(0, "end"); ent.insert(0, val)
+        p = next(p for p in self.processes if p.pid == selection[0])
+        for name, value in zip(FIELDS, (p.pid, p.arrival_time, p.burst_time, p.priority)):
+            self.fields[name].set(str(value))
 
-    def _add_or_update_process(self) -> None:
+    def _read_form(self, ignore_pid: Optional[str] = None) -> Optional[Process]:
+        """Valida el formulario; muestra los errores y devuelve None si algo está mal."""
+        pid = self.fields["ID"].get().strip()
+        errors = []
+        if not pid:
+            errors.append("El ID no puede estar vacío.")
+        elif "," in pid or ";" in pid:
+            errors.append("El ID no puede contener comas ni punto y coma.")
+        elif pid != ignore_pid and any(p.pid == pid for p in self.processes):
+            errors.append(f"Ya existe un proceso con ID «{pid}».")
+        values = {}
+        for name, minimum in (("Llegada", 0), ("Ráfaga", 1), ("Prioridad", 0)):
+            text = self.fields[name].get().strip() or ("1" if name == "Prioridad" else "")
+            try:
+                values[name] = int(text)
+                if values[name] < minimum:
+                    errors.append(f"{name} debe ser mayor o igual que {minimum}.")
+            except ValueError:
+                errors.append(f"{name} debe ser un número entero.")
+        if errors:
+            messagebox.showerror("Datos inválidos", "\n".join(errors), parent=self)
+            return None
+        return Process(pid, values["Llegada"], values["Ráfaga"], values["Prioridad"])
+
+    def add_process(self) -> None:
+        p = self._read_form()
+        if p:
+            self.processes.append(p)
+            self._refresh_table()
+            self._clear_form()
+
+    def update_process(self) -> None:
+        selection = self.table.selection()
+        if not selection:
+            messagebox.showinfo("Actualizar", "Selecciona un proceso de la tabla.", parent=self)
+            return
+        p = self._read_form(ignore_pid=selection[0])
+        if p:
+            index = next(i for i, q in enumerate(self.processes) if q.pid == selection[0])
+            self.processes[index] = p
+            self._refresh_table()
+
+    def delete_process(self) -> None:
+        selection = self.table.selection()
+        if not selection:
+            messagebox.showinfo("Eliminar", "Selecciona un proceso de la tabla.", parent=self)
+            return
+        self.processes = [p for p in self.processes if p.pid != selection[0]]
+        self._refresh_table()
+        self._clear_form()
+
+    def clear_processes(self) -> None:
+        if self.processes and messagebox.askyesno("Vaciar", "¿Borrar todos los procesos?",
+                                                  parent=self):
+            self.processes = []
+            self._refresh_table()
+
+    def _clear_form(self) -> None:
+        for var in self.fields.values():
+            var.set("")
+
+    # ---------------------------------------------------------------- archivos
+    def _replace_processes(self, processes: List[Process], origin: str) -> None:
+        self.processes = processes
+        self._refresh_table()
+        self.status.configure(text=f"Cargados {len(processes)} procesos desde {origin}.")
+
+    def load_test_set(self, name: str) -> None:
         try:
-            proc = parse_process_fields(self.ent_pid.get(), self.ent_arr.get(), self.ent_burst.get(), self.ent_prio.get())
+            self._replace_processes(load_processes(TEST_SETS[name]), name)
+            self.var_test_set.set(name)
         except ValueError as exc:
-            messagebox.showerror("Entrada inválida", str(exc)); return
-        for i, existing in enumerate(self.processes):
-            if existing.pid == proc.pid:
-                self.processes[i] = proc; break
-        else:
-            self.processes.append(proc)
-        self._refresh_proc_tree()
+            messagebox.showerror("No se pudo cargar", str(exc), parent=self)
 
-    def _delete_selected(self) -> None:
-        sel = self.tree_procs.selection()
-        if not sel:
-            return
-        pid = str(self.tree_procs.item(sel[0], "values")[0])
-        self.processes = [p for p in self.processes if p.pid != pid]
-        self._refresh_proc_tree()
-
-    def _load_file_dialog(self) -> None:
-        path = filedialog.askopenfilename(initialdir="data", filetypes=[("JSON", "*.json")])
+    def load_file(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self, title="Cargar procesos", initialdir=DATA_DIR,
+            filetypes=[("Procesos", "*.json *.csv *.txt"), ("Todos", "*.*")])
         if not path:
             return
         try:
-            self.processes = load_processes_from_json(path)
-            self._refresh_proc_tree()
-            self._run_simulation()
-        except Exception as exc:
-            messagebox.showerror("Error al cargar", str(exc))
+            self._replace_processes(load_processes(path), Path(path).name)
+        except ValueError as exc:
+            messagebox.showerror("No se pudo cargar", str(exc), parent=self)
 
-    def _save_file_dialog(self) -> None:
-        path = filedialog.asksaveasfilename(defaultextension=".json", filetypes=[("JSON", "*.json")])
-        if not path:
-            return
-        try:
-            save_processes_to_json(path, self.processes)
-            messagebox.showinfo("Guardado", "Procesos exportados correctamente.")
-        except Exception as exc:
-            messagebox.showerror("Error al guardar", str(exc))
-
-    def _run_simulation(self) -> None:
+    def save_file(self) -> None:
         if not self.processes:
-            messagebox.showwarning("Sin procesos", "Agrega o carga al menos un proceso."); return
-        try:
-            quantum = int(self.ent_quantum.get())
-            if quantum <= 0:
-                raise ValueError
-        except ValueError:
-            messagebox.showerror("Quantum inválido", "El quantum debe ser un entero mayor que 0."); return
-        suite = build_scheduler_suite(quantum=quantum, preemptive_priority=self.var_preemptive.get())
-        self.results_by_algo.clear()
-        metrics_list: List[SystemMetrics] = []
-        self.tree_comp.delete(*self.tree_comp.get_children())
-        for sched in suite:
-            res = sched.run(self.processes)
-            m = calculate_metrics(res)
-            self.results_by_algo[m.algorithm_name] = (res, m)
-            metrics_list.append(m)
-            self.tree_comp.insert("", "end", iid=m.algorithm_name, values=(m.algorithm_name, m.avg_waiting, m.avg_turnaround, m.avg_response, m.cpu_utilization))
-        self.lbl_conclusion.config(text=recommend_best_algorithm(metrics_list))
-        self._render_comparison_plot(metrics_list)
-        first_algo = metrics_list[0].algorithm_name
-        self.tree_comp.selection_set(first_algo)
-        self._render_gantt(self.results_by_algo[first_algo][0])
-
-    def _on_select_algorithm(self, _event) -> None:
-        sel = self.tree_comp.selection()
-        if not sel:
+            messagebox.showinfo("Guardar", "No hay procesos para guardar.", parent=self)
             return
-        self._render_gantt(self.results_by_algo[sel[0]][0])
+        path = filedialog.asksaveasfilename(
+            parent=self, title="Guardar procesos", initialdir=DATA_DIR,
+            defaultextension=".json", filetypes=[("JSON", "*.json"), ("CSV", "*.csv")])
+        if not path:
+            return
+        try:
+            save_processes(path, self.processes)
+            self.status.configure(text=f"Procesos guardados en {Path(path).name}.")
+        except OSError as exc:
+            messagebox.showerror("Error al guardar", str(exc), parent=self)
 
-    def _render_gantt(self, result: SimulationResult) -> None:
-        self.lbl_gantt_text.config(text=f"Gantt textual: {format_gantt_text(result)}")
-        for w in self.tab_gantt.winfo_children():
-            w.destroy()
-        canvas = FigureCanvasTkAgg(plot_gantt_figure(result), master=self.tab_gantt)
-        canvas.draw(); canvas.get_tk_widget().pack(fill="both", expand=True)
+    # -------------------------------------------------------------- simulación
+    def _parameters(self) -> Optional[Tuple[int, bool]]:
+        try:
+            quantum = int(self.var_quantum.get())
+        except ValueError:
+            quantum = 0
+        if not 1 <= quantum <= QUANTUM_MAX:
+            messagebox.showerror("Quantum inválido",
+                                 f"El quantum debe ser un entero entre 1 y {QUANTUM_MAX}.",
+                                 parent=self)
+            return None
+        if not self.processes:
+            messagebox.showerror("Sin procesos", "Agrega o carga al menos un proceso.", parent=self)
+            return None
+        return quantum, self.var_preemptive.get()
 
-    def _render_comparison_plot(self, metrics_list: List[SystemMetrics]) -> None:
-        for w in self.tab_comp.winfo_children():
-            w.destroy()
-        canvas = FigureCanvasTkAgg(plot_comparison_figure(metrics_list), master=self.tab_comp)
-        canvas.draw(); canvas.get_tk_widget().pack(fill="both", expand=True)
+    def run_selected(self) -> None:
+        params = self._parameters()
+        if params is None:
+            return
+        try:
+            scheduler = create_scheduler(self.var_algorithm.get(), *params)
+            result = scheduler.run(self.processes)
+            metrics = calculate_metrics(result)
+        except Exception as exc:  # un error del motor no debe tumbar la interfaz
+            messagebox.showerror("Error en la simulación", str(exc), parent=self)
+            return
+        self.simulation_panel.show(result, metrics)
+        self.tabs.select(self.simulation_panel)
+        self.status.configure(text=f"Simulación de {metrics.algorithm_name} completada.")
+
+    def compare_all(self) -> None:
+        params = self._parameters()
+        if params is None:
+            return
+        try:
+            metrics_list = [calculate_metrics(s.run(self.processes))
+                            for s in build_scheduler_suite(*params)]
+        except Exception as exc:
+            messagebox.showerror("Error en la simulación", str(exc), parent=self)
+            return
+        self.comparison_panel.show(metrics_list)
+        self.tabs.select(self.comparison_panel)
+        self.status.configure(text="Comparación de los 4 algoritmos completada.")

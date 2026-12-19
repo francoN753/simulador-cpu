@@ -1,4 +1,5 @@
 PYTHON := python3
+.DEFAULT_GOAL := run
 
 .PHONY: setup test run clean
 

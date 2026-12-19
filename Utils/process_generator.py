@@ -1,5 +1,14 @@
 from typing import List
+
 from Core.process import Process
+from Core.scheduler import Scheduler
+
+# Nombres de algoritmo que muestra la interfaz (selector del panel de control).
+FCFS = "FCFS"
+SJF = "SJF"
+ROUND_ROBIN = "Round Robin"
+PRIORITY = "Prioridades"
+ALGORITHMS = (FCFS, SJF, ROUND_ROBIN, PRIORITY)
 
 
 def parse_process_fields(pid: str, arrival: str, burst: str, priority: str) -> Process:
@@ -10,9 +19,22 @@ def parse_process_fields(pid: str, arrival: str, burst: str, priority: str) -> P
     return Process(pid.strip(), arr_int, burst_int, prio_int)
 
 
-def build_scheduler_suite(quantum: int, preemptive_priority: bool) -> List:
+def create_scheduler(algorithm: str, quantum: int = 2, preemptive_priority: bool = False) -> Scheduler:
+    """Crea el planificador de un algoritmo; quantum y desalojo solo aplican a RR y Prioridades."""
     from Core.algorithms.fcfs import FCFSScheduler
     from Core.algorithms.sjf import SJFScheduler
     from Core.algorithms.round_robin import RoundRobinScheduler
     from Core.algorithms.priority import PriorityScheduler
-    return [FCFSScheduler(), SJFScheduler(), RoundRobinScheduler(quantum), PriorityScheduler(preemptive_priority)]
+    if algorithm == FCFS:
+        return FCFSScheduler()
+    if algorithm == SJF:
+        return SJFScheduler()
+    if algorithm == ROUND_ROBIN:
+        return RoundRobinScheduler(quantum)
+    if algorithm == PRIORITY:
+        return PriorityScheduler(preemptive_priority)
+    raise ValueError(f"Algoritmo desconocido: {algorithm}")
+
+
+def build_scheduler_suite(quantum: int, preemptive_priority: bool) -> List[Scheduler]:
+    return [create_scheduler(a, quantum, preemptive_priority) for a in ALGORITHMS]

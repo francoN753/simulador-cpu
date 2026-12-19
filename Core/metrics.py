@@ -49,11 +49,26 @@ def calculate_metrics(result: SimulationResult) -> SystemMetrics:
     return SystemMetrics(result.algorithm_name, per_process, avg_turnaround, avg_waiting, avg_response, cpu_util)
 
 
+def _ranking_key(m: SystemMetrics):
+    # Criterio: menor espera promedio; desempata menor retorno y luego mayor uso de CPU.
+    return (m.avg_waiting, m.avg_turnaround, -m.cpu_utilization)
+
+
+def best_algorithms(metrics_list: List[SystemMetrics]) -> List[SystemMetrics]:
+    """Devuelve el mejor algoritmo, o todos los que empatan en el primer lugar."""
+    best_key = min(_ranking_key(m) for m in metrics_list)
+    return [m for m in metrics_list if _ranking_key(m) == best_key]
+
+
 def recommend_best_algorithm(metrics_list: List[SystemMetrics]) -> str:
-    best = min(metrics_list, key=lambda m: (m.avg_waiting, m.avg_turnaround, -m.cpu_utilization))
-    return (
-        f"Mejor algoritmo para este conjunto: {best.algorithm_name} "
+    winners = best_algorithms(metrics_list)
+    best = winners[0]
+    figures = (
         f"(Espera promedio: {best.avg_waiting:.2f}, "
         f"Retorno promedio: {best.avg_turnaround:.2f}, "
         f"Uso de CPU: {best.cpu_utilization:.2f}%)."
     )
+    if len(winners) == 1:
+        return f"Mejor algoritmo para este conjunto: {best.algorithm_name} {figures}"
+    names = ", ".join(m.algorithm_name for m in winners[:-1]) + f" y {winners[-1].algorithm_name}"
+    return f"Empate: {names} obtienen el mismo resultado en este conjunto {figures}"
