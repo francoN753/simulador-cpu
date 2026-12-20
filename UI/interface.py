@@ -8,6 +8,7 @@ los Scheduler de Core/algorithms y las métricas Core/metrics.py.
 """
 from __future__ import annotations
 
+import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -21,7 +22,17 @@ from Utils.file_handler import load_processes, save_processes
 from Utils.process_generator import (ALGORITHMS, PRIORITY, ROUND_ROBIN, build_scheduler_suite,
                                      create_scheduler)
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+
+def _find_data_dir() -> Path:
+    # Desde el código fuente: <repo>/data. Desde el ejecutable (make ejecutable),
+    # el código va dentro de dist/simulador y los datos quedan en dist/data.
+    source = Path(__file__).resolve().parent.parent / "data"
+    if source.is_dir():
+        return source
+    return Path(sys.argv[0]).resolve().parent / "data"
+
+
+DATA_DIR = _find_data_dir()
 TEST_SETS = {
     "Conjunto 1": DATA_DIR / "conjunto_1.json",
     "Conjunto 2": DATA_DIR / "conjunto_2.json",
@@ -252,6 +263,7 @@ class SchedulerApp(tk.Tk):
     def _replace_processes(self, processes: List[Process], origin: str) -> None:
         self.processes = processes
         self._refresh_table()
+        self._clear_form()
         self.status.configure(text=f"Cargados {len(processes)} procesos desde {origin}.")
 
     def load_test_set(self, name: str) -> None:

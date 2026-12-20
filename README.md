@@ -7,11 +7,16 @@ Simulador de escritorio que implementa y compara FCFS, SJF (no apropiativo), Rou
 ## Cómo ejecutarlo (Ubuntu 24.04)
 
 ```bash
-make setup   # instala python3-tk y python3-matplotlib (una sola vez)
-make         # abre el simulador (equivale a: make run)
-make test    # valida los algoritmos con los conjuntos 1 y 2 del enunciado
-make clean   # borra los __pycache__
+make setup      # instala python3-tk y python3-matplotlib (una sola vez)
+make            # abre el simulador (equivale a: make run)
+make test       # 14 pruebas contra el cálculo manual de los conjuntos 1 y 2
+make ejecutable  # genera dist/simulador (un solo archivo) y dist/data
+make clean       # borra los __pycache__, build/ y dist/
 ```
+
+### Ejecutable
+
+`make ejecutable` empaqueta el programa en `dist/simulador` y copia los conjuntos de prueba en `dist/data`. Para entregarlo o usarlo en otra máquina con Ubuntu basta con copiar la carpeta `dist/` y correr `./simulador` dentro de ella. Necesita `python3-tk` y `python3-matplotlib` instalados (`make setup`).
 
 Requisitos: Python 3.12, Tkinter (Tk 8.6) y matplotlib 3.6.
 
@@ -62,6 +67,11 @@ data/                 # Conjuntos de prueba 1, 2 y 3
 test_core.py          # Pruebas contra el cálculo manual
 Makefile
 ```
+
+## Documentación
+
+- `docs/Manual_de_usuario.pdf`: manual de usuario (introducción, instalación, guía de uso, ejemplos y solución de problemas).
+- `docs/Presentacion.pptx`: diapositivas de la exposición (14 de un máximo de 15). Incluyen el guion de la demo y notas para cada diapositiva.
 
 ## Equipo
 
