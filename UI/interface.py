@@ -63,7 +63,7 @@ class SchedulerApp(tk.Tk):
 
         body = ttk.Frame(self, padding=10)
         body.pack(fill="both", expand=True)
-        left = ttk.Frame(body, width=400)
+        left = ttk.Frame(body, width=440)
         left.pack(side="left", fill="y", padx=(0, 10))
         left.pack_propagate(False)
         self._process_panel(left)
@@ -141,12 +141,13 @@ class SchedulerApp(tk.Tk):
             row=0, column=1, sticky="ew", padx=2)
         self.var_test_set = tk.StringVar(value="Conjunto 1")
         ttk.Combobox(files, textvariable=self.var_test_set, values=list(TEST_SETS),
-                     state="readonly", width=11).grid(row=0, column=2, sticky="ew", padx=2)
-        ttk.Button(files, text="Usar", width=6,
+                     state="readonly", width=10).grid(row=0, column=2, sticky="ew", padx=2)
+        ttk.Button(files, text="Usar", width=5,
                    command=lambda: self.load_test_set(self.var_test_set.get())).grid(
             row=0, column=3, sticky="ew", padx=2)
-        for i in range(3):
-            files.columnconfigure(i, weight=1)
+        # Solo «Guardar…» se ajusta al espacio libre: en Linux la fuente es más ancha y se cortaban
+        # «Cargar archivo…» y el nombre del conjunto.
+        files.columnconfigure(1, weight=1)
 
     # --------------------------------------------------------- panel algoritmo
     def _algorithm_panel(self, parent: ttk.Frame) -> None:
