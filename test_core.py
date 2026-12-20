@@ -86,14 +86,47 @@ class TestConjuntosObligatorios(unittest.TestCase):
         self.assertGreaterEqual(len(load_processes(DATA / "conjunto_3.json")), 4)
 
 
+class TestPlanificacion(unittest.TestCase):
+    def verificar_gantt(self, procesos, algoritmo, esperado, **parametros):
+        resultado, metricas = simular(procesos, algoritmo, **parametros)
+        self.assertEqual([(b.pid, b.start, b.end) for b in resultado.gantt], esperado)
+        return metricas
+
+    def test_sjf_respeta_rafaga_en_curso_y_desempata_por_pid(self):
+        procesos = [("P1", 0, 5, 1), ("P3", 1, 2, 1), ("P2", 1, 2, 1)]
+        self.verificar_gantt(procesos, SJF, [("P1", 0, 5), ("P2", 5, 7), ("P3", 7, 9)])
+
+    def test_llegada_al_cierre_del_quantum(self):
+        procesos = [("P1", 0, 4, 1), ("P2", 2, 1, 1)]
+        self.verificar_gantt(procesos, ROUND_ROBIN,
+                             [("P1", 0, 2), ("P2", 2, 3), ("P1", 3, 5)], quantum=2)
+
+    def test_prioridad_igual_conserva_turno_y_mayor_desaloja(self):
+        procesos = [("P1", 0, 4, 2), ("P2", 1, 1, 2), ("P3", 2, 1, 1)]
+        metricas = self.verificar_gantt(procesos, PRIORITY,
+                                       [("P1", 0, 2), ("P3", 2, 3), ("P1", 3, 5),
+                                        ("P2", 5, 6)], desalojo=True)
+        self.assertEqual(metricas.per_process[0].response_time, 0)
+        self.verificar_gantt(procesos, PRIORITY,
+                             [("P1", 0, 4), ("P3", 4, 5), ("P2", 5, 6)])
+
+    def test_cpu_ociosa_antes_y_entre_procesos(self):
+        procesos = [("P1", 2, 2, 2), ("P2", 6, 1, 1)]
+        esperado = [("IDLE", 0, 2), ("P1", 2, 4), ("IDLE", 4, 6), ("P2", 6, 7)]
+        for algoritmo in (SJF, ROUND_ROBIN, PRIORITY):
+            with self.subTest(algoritmo=algoritmo):
+                self.verificar_gantt(procesos, algoritmo, esperado, quantum=1)
+
+
 class TestValidacion(unittest.TestCase):
     def test_rafaga_cero(self):
         with self.assertRaises(ValueError):
             Process("P1", 0, 0)
 
     def test_quantum_invalido(self):
-        with self.assertRaises(ValueError):
-            create_scheduler(ROUND_ROBIN, quantum=0)
+        for quantum in (0, -1, 1.5, True):
+            with self.subTest(quantum=quantum), self.assertRaises(ValueError):
+                create_scheduler(ROUND_ROBIN, quantum=quantum)
 
     def test_sin_procesos(self):
         with self.assertRaises(ValueError):
