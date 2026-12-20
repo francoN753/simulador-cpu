@@ -263,6 +263,7 @@ class SchedulerApp(tk.Tk):
     def _replace_processes(self, processes: List[Process], origin: str) -> None:
         self.processes = processes
         self._refresh_table()
+        self._clear_form()
         self.status.configure(text=f"Cargados {len(processes)} procesos desde {origin}.")
 
     def load_test_set(self, name: str) -> None:

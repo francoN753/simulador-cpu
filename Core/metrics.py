@@ -65,15 +65,21 @@ def best_algorithms(metrics_list: List[SystemMetrics]) -> List[SystemMetrics]:
     return [m for m in metrics_list if _ranking_key(m) == best_key]
 
 
+def _decimal(value: float) -> str:
+    # Coma decimal, igual que las tablas de la interfaz.
+    return f"{value:.2f}".replace(".", ",")
+
+
 def recommend_best_algorithm(metrics_list: List[SystemMetrics]) -> str:
     # Texto de la conclusión automática que muestra la pestaña de comparación.
     winners = best_algorithms(metrics_list)
     best = winners[0]
     figures = (
-        f"(Espera promedio: {best.avg_waiting:.2f}, "
-        f"Retorno promedio: {best.avg_turnaround:.2f}, "
-        f"Uso de CPU: {best.cpu_utilization:.2f}%)."
+        f"(Espera promedio: {_decimal(best.avg_waiting)}, "
+        f"Retorno promedio: {_decimal(best.avg_turnaround)}, "
+        f"Uso de CPU: {_decimal(best.cpu_utilization)} %)."
     )
+
     if len(winners) == 1:
         return f"Mejor algoritmo para este conjunto: {best.algorithm_name} {figures}"
     names = ", ".join(m.algorithm_name for m in winners[:-1]) + f" y {winners[-1].algorithm_name}"

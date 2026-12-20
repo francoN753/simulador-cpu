@@ -200,8 +200,10 @@ class ComparisonPanel(ttk.Frame):
         times.set_xticklabels(labels, fontsize=8)
         times.set_ylabel("Unidades de tiempo", fontsize=9)
         times.set_title("Tiempos promedio (menor es mejor)", fontsize=10)
-        times.legend(fontsize=8, frameon=False)
-        times.margins(y=0.15)
+        # Leyenda en una fila sobre el gráfico para que no tape las barras.
+        times.legend(fontsize=8, frameon=False, ncol=3, loc="upper center",
+                     bbox_to_anchor=(0.5, 1.0))
+        times.set_ylim(0, max(m.avg_turnaround for m in metrics_list) * 1.3)
 
         values = [m.cpu_utilization for m in metrics_list]
         bars = cpu.bar(list(xs), values, 0.6, color="#72B7B2")
