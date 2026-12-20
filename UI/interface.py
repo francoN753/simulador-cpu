@@ -27,6 +27,7 @@ TEST_SETS = {
     "Conjunto 2": DATA_DIR / "conjunto_2.json",
     "Conjunto 3": DATA_DIR / "conjunto_3.json",
 }
+QUANTUM_DEFAULT = 2
 QUANTUM_MAX = 100
 FIELDS = ("ID", "Llegada", "Ráfaga", "Prioridad")
 
@@ -41,7 +42,7 @@ class SchedulerApp(tk.Tk):
 
         self.processes: List[Process] = []
         self.var_algorithm = tk.StringVar(value=ALGORITHMS[0])
-        self.var_quantum = tk.StringVar(value="2")
+        self.var_quantum = tk.StringVar(value=str(QUANTUM_DEFAULT))
         self.var_preemptive = tk.BooleanVar(value=False)
         self.fields: Dict[str, tk.StringVar] = {f: tk.StringVar() for f in FIELDS}
 
@@ -287,7 +288,13 @@ class SchedulerApp(tk.Tk):
             messagebox.showerror("Error al guardar", str(exc), parent=self)
 
     # -------------------------------------------------------------- simulación
-    def _parameters(self) -> Optional[Tuple[int, bool]]:
+    def _parameters(self, *, uses_quantum: bool) -> Optional[Tuple[int, bool]]:
+        if not self.processes:
+            messagebox.showerror("Sin procesos", "Agrega o carga al menos un proceso.", parent=self)
+            return None
+        # El campo puede haber quedado vacío al cambiar de algoritmo.
+        if not uses_quantum:
+            return QUANTUM_DEFAULT, self.var_preemptive.get()
         try:
             quantum = int(self.var_quantum.get())
         except ValueError:
@@ -297,17 +304,15 @@ class SchedulerApp(tk.Tk):
                                  f"El quantum debe ser un entero entre 1 y {QUANTUM_MAX}.",
                                  parent=self)
             return None
-        if not self.processes:
-            messagebox.showerror("Sin procesos", "Agrega o carga al menos un proceso.", parent=self)
-            return None
         return quantum, self.var_preemptive.get()
 
     def run_selected(self) -> None:
-        params = self._parameters()
+        algorithm = self.var_algorithm.get()
+        params = self._parameters(uses_quantum=algorithm == ROUND_ROBIN)
         if params is None:
             return
         try:
-            scheduler = create_scheduler(self.var_algorithm.get(), *params)
+            scheduler = create_scheduler(algorithm, *params)
             result = scheduler.run(self.processes)
             metrics = calculate_metrics(result)
         except Exception as exc:  # un error del motor no debe tumbar la interfaz
@@ -318,7 +323,7 @@ class SchedulerApp(tk.Tk):
         self.status.configure(text=f"Simulación de {metrics.algorithm_name} completada.")
 
     def compare_all(self) -> None:
-        params = self._parameters()
+        params = self._parameters(uses_quantum=True)
         if params is None:
             return
         try:
