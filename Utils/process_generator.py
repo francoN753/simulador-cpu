@@ -1,3 +1,4 @@
+"""Creación de procesos desde el formulario y de los planificadores por nombre."""
 from typing import List
 
 from Core.process import Process
@@ -12,6 +13,7 @@ ALGORITHMS = (FCFS, SJF, ROUND_ROBIN, PRIORITY)
 
 
 def parse_process_fields(pid: str, arrival: str, burst: str, priority: str) -> Process:
+    # Convierte los textos del formulario en un Process validado.
     try:
         arr_int, burst_int, prio_int = int(arrival), int(burst), int(priority)
     except ValueError as exc:
@@ -37,4 +39,5 @@ def create_scheduler(algorithm: str, quantum: int = 2, preemptive_priority: bool
 
 
 def build_scheduler_suite(quantum: int, preemptive_priority: bool) -> List[Scheduler]:
+    # Los cuatro planificadores con los mismos parámetros, para la comparación.
     return [create_scheduler(a, quantum, preemptive_priority) for a in ALGORITHMS]
